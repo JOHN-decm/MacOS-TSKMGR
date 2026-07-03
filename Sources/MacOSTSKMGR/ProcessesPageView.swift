@@ -133,6 +133,7 @@ struct ProcessesPageView: View {
             .frame(width: width, alignment: .leading)
         }
         .buttonStyle(.plain)
+        .pointingHandCursor()
     }
 
     private func tableCellHeader(_ title: String, sortKey: ProcessSortKey, width: CGFloat, background: Color, align: Alignment) -> some View {
@@ -159,6 +160,7 @@ struct ProcessesPageView: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
+        .pointingHandCursor()
         .background(background)
         .onHover { hovering in
             hoveredSortKey = hovering ? sortKey : nil
@@ -194,6 +196,7 @@ struct ProcessesPageView: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
+        .pointingHandCursor()
         .background(AppTheme.tableMetricHeader(colorScheme))
         .onHover { hovering in
             hoveredSortKey = hovering ? sortKey : nil

@@ -138,6 +138,7 @@ struct DetailsPageView: View {
             .frame(width: width, height: DetailsColumnLayout.headerHeight, alignment: .leading)
         }
         .buttonStyle(.plain)
+        .pointingHandCursor()
         .overlay(alignment: .trailing) {
             Rectangle().fill(AppTheme.separator(colorScheme)).frame(width: 1)
         }

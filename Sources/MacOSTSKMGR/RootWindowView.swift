@@ -214,6 +214,9 @@ struct RootWindowView: View {
         .onChange(of: alwaysOnTop) { _, value in
             updateWindowLevel(alwaysOnTop: value)
         }
+        .onChange(of: activeMenu) { _, _ in
+            resetMenuHoverState()
+        }
         .onChange(of: monitor.sidebarItems.map(\.id)) { oldIDs, newIDs in
             guard !newIDs.isEmpty else { return }
             guard !newIDs.contains(selectedPerf) else { return }
@@ -340,6 +343,10 @@ struct RootWindowView: View {
 
     private func openMenu(_ menu: MenuKind) {
         activeMenu = menu
+        resetMenuHoverState()
+    }
+
+    private func resetMenuHoverState() {
         showRefreshSpeedSubmenu = false
         showLanguageSubmenu = false
         showTemperatureUnitSubmenu = false
@@ -411,14 +418,14 @@ struct RootWindowView: View {
                 Divider()
                 subMenuItem(language.text("语言", "Language"), expanded: showLanguageSubmenu) {
                     languageMenu
-                } action: {}
-                .onHover { hovering in
+                } action: {
+                } onParentHover: { hovering in
                     languageParentHovered = hovering
                 }
                 subMenuItem(language.text("温度单位", "Temperature unit"), expanded: showTemperatureUnitSubmenu) {
                     temperatureUnitMenu
-                } action: {}
-                .onHover { hovering in
+                } action: {
+                } onParentHover: { hovering in
                     temperatureUnitParentHovered = hovering
                 }
             }
@@ -433,6 +440,8 @@ struct RootWindowView: View {
                 } action: {
                     showRefreshSpeedSubmenu = true
                     refreshSpeedParentHovered = true
+                } onParentHover: { hovering in
+                    refreshSpeedParentHovered = hovering
                 }
                 Divider()
                 menuItem(language.text("全部展开(E)", "Expand all(E)"), altHint: nil) {
@@ -626,7 +635,13 @@ struct RootWindowView: View {
         .buttonStyle(WinMenuButtonStyle())
     }
 
-    private func subMenuItem<Content: View>(_ title: String, expanded: Bool, @ViewBuilder content: () -> Content, action: @escaping () -> Void) -> some View {
+    private func subMenuItem<Content: View>(
+        _ title: String,
+        expanded: Bool,
+        @ViewBuilder content: () -> Content,
+        action: @escaping () -> Void,
+        onParentHover: @escaping (Bool) -> Void
+    ) -> some View {
         ZStack(alignment: .topLeading) {
             Button(action: action) {
                 HStack(spacing: 8) {
@@ -644,10 +659,8 @@ struct RootWindowView: View {
                 .frame(height: 28)
                 .contentShape(Rectangle())
             }
-            .buttonStyle(WinMenuButtonStyle())
-            .onHover { hovering in
-                refreshSpeedParentHovered = hovering
-            }
+            .buttonStyle(WinMenuButtonStyle(isHighlighted: expanded))
+            .onHover(perform: onParentHover)
 
             if expanded {
                 content()
@@ -1077,6 +1090,7 @@ struct WindowChromeView: View {
                                     .fill(tab == selectedTab ? AppTheme.accentBlue : .clear)
                                     .frame(height: 2)
                             }
+                            .interactiveHitTarget()
                     }
                     .buttonStyle(.plain)
                 }
@@ -1114,6 +1128,11 @@ struct WindowChromeView: View {
                 .frame(height: 22)
                 .padding(.horizontal, 2)
                 .background(activeMenu == menu ? AppTheme.menuHighlight(colorScheme) : Color.clear)
+                .interactiveHitTarget()
+                .onHover { hovering in
+                    guard hovering, activeMenu != nil, activeMenu != menu else { return }
+                    activeMenu = menu
+                }
         }
         .buttonStyle(.plain)
         .font(.system(size: 14))
@@ -1163,6 +1182,9 @@ struct FooterBarView: View {
                     Text(compactMode ? language.text("详细信息(D)", "More details(D)") : language.text("简略信息(D)", "Fewer details(D)"))
                         .font(.system(size: 13))
                 }
+                .padding(.horizontal, 4)
+                .frame(height: 28)
+                .interactiveHitTarget()
             }
             .buttonStyle(.plain)
 
@@ -1172,6 +1194,7 @@ struct FooterBarView: View {
                 .buttonStyle(.plain)
                 .font(.system(size: 13))
                 .foregroundStyle(AppTheme.accentBlue)
+                .interactiveHitTarget()
 
             Spacer()
 
@@ -1189,6 +1212,7 @@ struct FooterBarView: View {
                     RoundedRectangle(cornerRadius: 8, style: .continuous)
                         .stroke(AppTheme.footerStroke(colorScheme), lineWidth: 1)
                 )
+                .interactiveHitTarget(canEndTask)
                 .disabled(!canEndTask)
         }
         .padding(.horizontal, 10)
@@ -1320,6 +1344,9 @@ struct CompactModeFooter: View {
                     Text(language.text("详细信息(D)", "More details(D)"))
                         .font(.system(size: 13))
                 }
+                .padding(.horizontal, 4)
+                .frame(height: 28)
+                .interactiveHitTarget()
             }
             .buttonStyle(.plain)
 
@@ -1339,6 +1366,7 @@ struct CompactModeFooter: View {
                     RoundedRectangle(cornerRadius: 7, style: .continuous)
                         .stroke(AppTheme.compactFooterStroke(colorScheme), lineWidth: 1)
                 )
+                .interactiveHitTarget(canEndTask)
                 .disabled(!canEndTask)
         }
         .padding(.horizontal, 10)
@@ -1353,9 +1381,31 @@ struct CompactModeFooter: View {
 }
 
 struct WinMenuButtonStyle: ButtonStyle {
+    var isHighlighted = false
+
     func makeBody(configuration: Configuration) -> some View {
+        WinMenuButtonBody(configuration: configuration, isHighlighted: isHighlighted)
+    }
+}
+
+private struct WinMenuButtonBody: View {
+    @Environment(\.colorScheme) private var colorScheme
+    let configuration: ButtonStyle.Configuration
+    let isHighlighted: Bool
+    @State private var isHovering = false
+
+    var body: some View {
         configuration.label
-            .background(configuration.isPressed ? Color(red: 0.75, green: 0.88, blue: 1.0) : Color.clear)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(
+                isHighlighted || isHovering || configuration.isPressed
+                    ? AppTheme.menuHighlight(colorScheme)
+                    : Color.clear
+            )
+            .interactiveHitTarget()
+            .onHover { hovering in
+                isHovering = hovering
+            }
     }
 }
 
@@ -1385,6 +1435,7 @@ struct NewTaskPanelView: View {
                     .textFieldStyle(.roundedBorder)
                 Button(language.text("浏览(B)...", "Browse(B)...")) { browse() }
                     .buttonStyle(.bordered)
+                    .pointingHandCursor()
             }
 
             Toggle(language.text("使用管理权限创建此任务。", "Create this task with admin privileges."), isOn: $useAdmin)
@@ -1409,10 +1460,12 @@ struct NewTaskPanelView: View {
                 Spacer()
                 Button(language.text("取消", "Cancel"), action: onClose)
                     .keyboardShortcut(.cancelAction)
+                    .pointingHandCursor()
                 Button(isRunning ? language.text("执行中...", "Running...") : language.text("确定", "OK")) {
                     runTask()
                 }
                 .keyboardShortcut(.defaultAction)
+                .pointingHandCursor(!(command.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || (useAdmin && password.isEmpty) || isRunning))
                 .disabled(command.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || (useAdmin && password.isEmpty) || isRunning)
             }
         }

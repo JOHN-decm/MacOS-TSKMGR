@@ -721,6 +721,9 @@ struct GPUState: Identifiable {
     var tilerUtilizationPercent: Double
     var sharedMemoryUsedBytes: UInt64
     var sharedMemoryAllocatedBytes: UInt64
+    var dedicatedMemoryUsedBytes: UInt64
+    var dedicatedMemoryTotalBytes: UInt64
+    var supportsEngineBreakdown: Bool
     var metalVersion: String
     var openGLVersion: String?
     var historyOverall: [Double]

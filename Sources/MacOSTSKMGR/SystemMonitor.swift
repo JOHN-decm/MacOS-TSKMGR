@@ -972,9 +972,10 @@ final class SystemMonitor: ObservableObject {
 
         let previousGPUs = gpus
         let language = language
+        let cpuArchitecture = cpuArchitecture
         lastGPUProbeDate = now
         gpuProbeTask = Task.detached(priority: .utility) {
-            let nextGPUs = MonitorProbe.collectGPUStates(previous: previousGPUs, language: language)
+            let nextGPUs = MonitorProbe.collectGPUStates(previous: previousGPUs, language: language, cpuArchitecture: cpuArchitecture)
             await MainActor.run {
                 self.gpus = nextGPUs
                 self.gpuProbeTask = nil
@@ -1715,6 +1716,7 @@ final class SystemMonitor: ObservableObject {
             primaryLabel: language.text("60 秒内的利用率 %", "% utilization over 60 seconds"),
             accent: Color(red: 0.11, green: 0.55, blue: 0.95),
             chartSets: cpuGridHistories(),
+            supportsGPUEngineBreakdown: true,
             lowerChart: nil,
             lowerChartValueCeiling: nil,
             lowerChartCeiling: nil,
@@ -1797,6 +1799,7 @@ final class SystemMonitor: ObservableObject {
             primaryLabel: language.text("内存使用量", "Memory usage"),
             accent: Color(red: 0.72, green: 0.19, blue: 0.92),
             chartSets: [memory.historyUsedBytes],
+            supportsGPUEngineBreakdown: true,
             lowerChart: nil,
             lowerChartValueCeiling: nil,
             lowerChartCeiling: nil,
@@ -1826,6 +1829,7 @@ final class SystemMonitor: ObservableObject {
             primaryLabel: language.text("活动时间", "Active time"),
             accent: Color(red: 0.44, green: 0.77, blue: 0.10),
             chartSets: [disk.activityHistory],
+            supportsGPUEngineBreakdown: true,
             lowerChart: disk.transferHistory,
             lowerChartValueCeiling: max(disk.transferChartCeilingBytesPerSecond, 1),
             lowerChartCeiling: DisplayFormat.throughput(UInt64(max(disk.transferChartCeilingBytesPerSecond, 1))),
@@ -1859,6 +1863,7 @@ final class SystemMonitor: ObservableObject {
             primaryLabel: language.text("吞吐量", "Throughput"),
             accent: Color(red: 0.85, green: 0.46, blue: 0.08),
             chartSets: [network.detailHistory],
+            supportsGPUEngineBreakdown: true,
             lowerChart: nil,
             lowerChartValueCeiling: nil,
             lowerChartCeiling: nil,
@@ -1894,6 +1899,7 @@ final class SystemMonitor: ObservableObject {
             primaryLabel: "",
             accent: Color(red: 0.96, green: 0.26, blue: 0.26),
             chartSets: [npu.historyActiveTime],
+            supportsGPUEngineBreakdown: true,
             lowerChart: npu.historyFootprint,
             lowerChartValueCeiling: Double(totalMemory),
             lowerChartCeiling: DisplayFormat.memory(totalMemory),
@@ -1938,6 +1944,7 @@ final class SystemMonitor: ObservableObject {
             primaryLabel: primaryLabel,
             accent: Color(red: 0.33, green: 0.73, blue: 0.25),
             chartSets: [chartValues],
+            supportsGPUEngineBreakdown: true,
             lowerChart: nil,
             lowerChartValueCeiling: nil,
             lowerChartCeiling: nil,
@@ -1968,13 +1975,33 @@ final class SystemMonitor: ObservableObject {
         var rightPairs: [InfoPair] = [
             .init(label: language.text("GPU 个数", "GPU count"), value: "\(gpu.gpuCount)"),
             .init(label: language.text("GPU 类型", "GPU type"), value: gpu.gpuType),
-            .init(label: language.text("GPU 核心", "GPU cores"), value: "\(gpu.coreCount)"),
-            .init(label: language.text("3D 引擎", "3D engine"), value: DisplayFormat.percent(gpu.rendererUtilizationPercent)),
-            .init(label: "Tiler", value: DisplayFormat.percent(gpu.tilerUtilizationPercent)),
-            .init(label: language.text("Metal 版本", "Metal version"), value: gpu.metalVersion)
+            .init(label: language.text("GPU 核心", "GPU cores"), value: "\(gpu.coreCount)")
         ]
+        if gpu.supportsEngineBreakdown {
+            rightPairs.append(.init(label: language.text("3D 引擎", "3D engine"), value: DisplayFormat.percent(gpu.rendererUtilizationPercent)))
+            rightPairs.append(.init(label: "Tiler", value: DisplayFormat.percent(gpu.tilerUtilizationPercent)))
+        }
+        rightPairs.append(.init(label: language.text("Metal 版本", "Metal version"), value: gpu.metalVersion))
         if let openGLVersion = gpu.openGLVersion, !openGLVersion.isEmpty {
             rightPairs.append(.init(label: language.text("OpenGL 版本", "OpenGL version"), value: openGLVersion))
+        }
+
+        let usesDedicatedMemory = gpu.dedicatedMemoryTotalBytes > 0
+        let gpuMemoryLabel = usesDedicatedMemory
+            ? language.text("专用 GPU 内存", "Dedicated GPU memory")
+            : language.text("共享 GPU 内存", "Shared GPU memory")
+        let gpuMemoryUsed = usesDedicatedMemory ? gpu.dedicatedMemoryUsedBytes : gpu.sharedMemoryUsedBytes
+        let gpuMemoryTotal = max(usesDedicatedMemory ? gpu.dedicatedMemoryTotalBytes : gpu.sharedMemoryAllocatedBytes, 1)
+        var leftMetrics: [DetailMetric] = [
+            .init(label: language.text("利用率", "Utilization"), value: DisplayFormat.percent(gpu.utilizationPercent), prominent: true),
+            .init(label: gpuMemoryLabel, value: "\(DisplayFormat.memory(gpuMemoryUsed))/\(DisplayFormat.memory(gpuMemoryTotal))", prominent: true),
+            .init(label: language.text("GPU 内存", "GPU memory"), value: DisplayFormat.memory(gpuMemoryUsed))
+        ]
+        if usesDedicatedMemory, gpu.sharedMemoryAllocatedBytes > 0 {
+            leftMetrics.append(.init(
+                label: language.text("共享 GPU 内存", "Shared GPU memory"),
+                value: "\(DisplayFormat.memory(gpu.sharedMemoryUsedBytes))/\(DisplayFormat.memory(gpu.sharedMemoryAllocatedBytes))"
+            ))
         }
 
         return PerformanceDetailViewData(
@@ -1985,15 +2012,12 @@ final class SystemMonitor: ObservableObject {
             primaryLabel: "",
             accent: Color(red: 0.68, green: 0.32, blue: 0.94),
             chartSets: [gpu.historyOverall, gpu.history3D, gpu.historyTiler],
+            supportsGPUEngineBreakdown: gpu.supportsEngineBreakdown,
             lowerChart: gpu.memoryHistory,
             lowerChartValueCeiling: 100,
-            lowerChartCeiling: DisplayFormat.memory(max(gpu.sharedMemoryAllocatedBytes, 1)),
-            lowerLabel: language.text("共享 GPU 内存", "Shared GPU memory"),
-            leftMetrics: [
-                .init(label: language.text("利用率", "Utilization"), value: DisplayFormat.percent(gpu.utilizationPercent), prominent: true),
-                .init(label: language.text("共享 GPU 内存", "Shared GPU memory"), value: "\(DisplayFormat.memory(gpu.sharedMemoryUsedBytes))/\(DisplayFormat.memory(max(gpu.sharedMemoryAllocatedBytes, 1)))", prominent: true),
-                .init(label: language.text("GPU 内存", "GPU memory"), value: DisplayFormat.memory(gpu.sharedMemoryUsedBytes))
-            ],
+            lowerChartCeiling: DisplayFormat.memory(gpuMemoryTotal),
+            lowerLabel: gpuMemoryLabel,
+            leftMetrics: leftMetrics,
             rightPairs: rightPairs,
             memoryComposition: false
         )
@@ -2027,6 +2051,7 @@ struct PerformanceDetailViewData {
     let primaryLabel: String
     let accent: Color
     let chartSets: [[Double]]
+    let supportsGPUEngineBreakdown: Bool
     let lowerChart: [Double]?
     let lowerChartValueCeiling: Double?
     let lowerChartCeiling: String?
@@ -3583,6 +3608,21 @@ extension SystemMonitor {
     }
 
     func resolveCPUArchitecture() -> CPUArchitecture {
+        if let brand = sysctlString("machdep.cpu.brand_string")?.lowercased(), !brand.isEmpty {
+            if brand.contains("intel") || brand.contains("xeon") {
+                return .intelLike
+            }
+            if brand.contains("apple") || brand.contains("m1") || brand.contains("m2") || brand.contains("m3") || brand.contains("m4") || brand.contains("m5") {
+                return .appleSilicon
+            }
+        }
+
+        if let translated = sysctlInt("sysctl.proc_translated"), translated == 1,
+           let arm64 = sysctlInt("hw.optional.arm64"), arm64 == 1
+        {
+            return .appleSilicon
+        }
+
         if let translated = sysctlInt("sysctl.proc_translated"), translated == 1 {
             return .intelLike
         }
@@ -3606,19 +3646,6 @@ extension SystemMonitor {
             if machine.contains("x86") || machine.contains("i386") {
                 return .intelLike
             }
-        }
-
-        if let processArch = ProcessInfo.processInfo.processorCount as Int?, processArch > 0,
-           let translated = sysctlInt("sysctl.proc_translated"), translated == 0,
-           let brand = sysctlString("machdep.cpu.brand_string"),
-           !brand.isEmpty {
-            if brand.contains("Intel") || brand.contains("Xeon") {
-                return .intelLike
-            }
-        }
-
-        if let brand = sysctlString("machdep.cpu.brand_string"), brand.contains("Apple") || brand.contains("M1") || brand.contains("M2") || brand.contains("M3") || brand.contains("M4") || brand.contains("M5") {
-            return .appleSilicon
         }
 
         return .unknown
@@ -3994,7 +4021,99 @@ private enum MonitorProbe {
         )
     }
 
-    static func collectGPUStates(previous: [GPUState], language: AppLanguage) -> [GPUState] {
+    static func statisticDouble(_ dictionary: [String: Any]?, keys: [String]) -> Double? {
+        guard let dictionary else { return nil }
+        for key in keys {
+            if let number = dictionary[key] as? NSNumber {
+                return number.doubleValue
+            }
+            if let text = dictionary[key] as? String {
+                let cleaned = text.replacingOccurrences(of: ",", with: "").trimmingCharacters(in: .whitespacesAndNewlines)
+                if let value = Double(cleaned) {
+                    return value
+                }
+            }
+        }
+        return nil
+    }
+
+    static func statisticUInt64(_ dictionary: [String: Any]?, keys: [String]) -> UInt64? {
+        guard let dictionary else { return nil }
+        for key in keys {
+            if let number = dictionary[key] as? NSNumber {
+                return number.uint64Value
+            }
+            if let text = dictionary[key] as? String {
+                let cleaned = text.replacingOccurrences(of: ",", with: "").trimmingCharacters(in: .whitespacesAndNewlines)
+                if let value = UInt64(cleaned) {
+                    return value
+                }
+            }
+        }
+        return nil
+    }
+
+    static func byteCount(fromProfilerValue value: Any?) -> UInt64? {
+        if let number = value as? NSNumber {
+            return number.uint64Value
+        }
+        guard let text = value as? String else { return nil }
+        let cleaned = text.replacingOccurrences(of: ",", with: "").trimmingCharacters(in: .whitespacesAndNewlines)
+        let pattern = #"([0-9]+(?:\.[0-9]+)?)"#
+        guard let match = extractFirstMatch(in: cleaned, pattern: pattern),
+              let numericValue = Double(match)
+        else {
+            return nil
+        }
+
+        let uppercased = cleaned.uppercased()
+        let multiplier: Double
+        if uppercased.contains("TB") {
+            multiplier = 1_099_511_627_776
+        } else if uppercased.contains("GB") {
+            multiplier = 1_073_741_824
+        } else if uppercased.contains("MB") {
+            multiplier = 1_048_576
+        } else if uppercased.contains("KB") {
+            multiplier = 1_024
+        } else {
+            multiplier = 1
+        }
+
+        return UInt64(max(numericValue * multiplier, 0))
+    }
+
+    static func dedicatedVRAMTotalBytes(profilerItem: [String: Any]?, ioEntry: [String: Any]?) -> UInt64 {
+        if let profileValue = byteCount(fromProfilerValue: profilerItem?["spdisplays_vram"])
+            ?? byteCount(fromProfilerValue: profilerItem?["sppci_vram"]),
+           profileValue > 0
+        {
+            return profileValue
+        }
+
+        if let vramMB = statisticUInt64(ioEntry, keys: ["VRAM,totalMB"]), vramMB > 0 {
+            return vramMB * 1_048_576
+        }
+
+        return 0
+    }
+
+    static func isAMDGPU(model: String, device: any MTLDevice, profilerItem: [String: Any]?, ioEntry: [String: Any]?) -> Bool {
+        let candidates = [
+            model,
+            device.name,
+            profilerItem?["spdisplays_vendor"] as? String ?? "",
+            profilerItem?["sppci_model"] as? String ?? "",
+            profilerItem?["_name"] as? String ?? "",
+            ioEntry?["IOClass"] as? String ?? "",
+            ioEntry?["IOObjectClass"] as? String ?? "",
+            ioEntry?["CFBundleIdentifier"] as? String ?? ""
+        ]
+        let haystack = candidates.joined(separator: " ").lowercased()
+        return haystack.contains("amd") || haystack.contains("radeon")
+    }
+
+    static func collectGPUStates(previous: [GPUState], language: AppLanguage, cpuArchitecture: CPUArchitecture) -> [GPUState] {
         guard
             let profilerData = try? Process.runAndCapture("/usr/sbin/system_profiler", ["SPDisplaysDataType", "-json"]),
             let profilerJSON = try? JSONSerialization.jsonObject(with: profilerData) as? [String: Any],
@@ -4034,16 +4153,44 @@ private enum MonitorProbe {
             let gpuType = resolvedGPUType(device: device, profilerItem: matchedProfilerItem, language: language)
 
             let performance = ioEntry?["PerformanceStatistics"] as? [String: Any]
-            let deviceUtil = (performance?["Device Utilization %"] as? NSNumber)?.doubleValue ?? 0
-            let rendererUtil = (performance?["Renderer Utilization %"] as? NSNumber)?.doubleValue ?? 0
-            let tilerUtil = (performance?["Tiler Utilization %"] as? NSNumber)?.doubleValue ?? 0
-            let inUseMemory = (performance?["In use system memory"] as? NSNumber)?.uint64Value ?? 0
-            let performanceAllocatedMemory = (performance?["Alloc system memory"] as? NSNumber)?.uint64Value ?? 0
+            let deviceUtil = statisticDouble(
+                performance,
+                keys: ["Device Utilization %", "GPU Activity(%)", "Device Utilization % at cur p-state"]
+            ) ?? 0
+            let rawRendererUtil = statisticDouble(
+                performance,
+                keys: ["Renderer Utilization %", "3D Utilization %", "3D Engine Utilization %"]
+            )
+            let rawTilerUtil = statisticDouble(
+                performance,
+                keys: ["Tiler Utilization %", "Tiler/Copy Utilization %", "Copy Engine Utilization %"]
+            )
+            let inUseMemory = statisticUInt64(
+                performance,
+                keys: ["In use system memory", "inUseSysMemoryBytes", "gartUsedBytes"]
+            ) ?? 0
+            let performanceAllocatedMemory = statisticUInt64(
+                performance,
+                keys: ["Alloc system memory", "allocSysMemoryBytes", "gartSizeBytes"]
+            ) ?? 0
             let recommendedWorkingSet = device.recommendedMaxWorkingSetSize
             let allocatedMemory = max(
                 inUseMemory,
                 recommendedWorkingSet > 0 ? recommendedWorkingSet : performanceAllocatedMemory
             )
+            let isAMD = isAMDGPU(model: model, device: device, profilerItem: matchedProfilerItem, ioEntry: ioEntry)
+            let dedicatedTotalMemory = (cpuArchitecture == .intelLike && isAMD)
+                ? dedicatedVRAMTotalBytes(profilerItem: matchedProfilerItem, ioEntry: ioEntry)
+                : 0
+            let dedicatedUsedMemory = dedicatedTotalMemory > 0
+                ? min(
+                    statisticUInt64(performance, keys: ["In use video memory", "inUseVidMemoryBytes"]) ?? 0,
+                    dedicatedTotalMemory
+                )
+                : 0
+            let supportsEngineBreakdown = rawRendererUtil != nil && rawTilerUtil != nil && !(cpuArchitecture == .intelLike && dedicatedTotalMemory > 0 && isAMD)
+            let rendererUtil = supportsEngineBreakdown ? (rawRendererUtil ?? 0) : 0
+            let tilerUtil = supportsEngineBreakdown ? (rawTilerUtil ?? 0) : 0
             let openGLVersion: String? = nil
 
             let id = "gpu\(index)"
@@ -4051,7 +4198,9 @@ private enum MonitorProbe {
             let historyOverall = shifted(previousState?.historyOverall ?? Array(repeating: 0, count: 60), adding: deviceUtil)
             let history3D = shifted(previousState?.history3D ?? Array(repeating: 0, count: 60), adding: rendererUtil)
             let historyTiler = shifted(previousState?.historyTiler ?? Array(repeating: 0, count: 60), adding: tilerUtil)
-            let memoryPercent = allocatedMemory > 0 ? min(Double(inUseMemory) / Double(allocatedMemory) * 100, 100) : 0
+            let displayedMemoryUsed = dedicatedTotalMemory > 0 ? dedicatedUsedMemory : inUseMemory
+            let displayedMemoryTotal = dedicatedTotalMemory > 0 ? dedicatedTotalMemory : allocatedMemory
+            let memoryPercent = displayedMemoryTotal > 0 ? min(Double(displayedMemoryUsed) / Double(displayedMemoryTotal) * 100, 100) : 0
             let memoryHistory = shifted(previousState?.memoryHistory ?? Array(repeating: 0, count: 60), adding: memoryPercent)
 
             next.append(GPUState(
@@ -4067,6 +4216,9 @@ private enum MonitorProbe {
                 tilerUtilizationPercent: tilerUtil,
                 sharedMemoryUsedBytes: inUseMemory,
                 sharedMemoryAllocatedBytes: allocatedMemory,
+                dedicatedMemoryUsedBytes: dedicatedUsedMemory,
+                dedicatedMemoryTotalBytes: dedicatedTotalMemory,
+                supportsEngineBreakdown: supportsEngineBreakdown,
                 metalVersion: metalVersion,
                 openGLVersion: openGLVersion,
                 historyOverall: historyOverall,

@@ -142,6 +142,7 @@ struct StartupPageView: View {
             .frame(width: width, height: StartupColumnLayout.headerHeight, alignment: .leading)
         }
         .buttonStyle(.plain)
+        .pointingHandCursor()
         .overlay(alignment: .trailing) {
             Rectangle().fill(AppTheme.separator(colorScheme)).frame(width: 1)
         }
