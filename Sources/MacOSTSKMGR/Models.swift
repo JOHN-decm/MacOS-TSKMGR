@@ -522,9 +522,15 @@ struct ProcessRowData: Identifiable {
 }
 
 struct ProcessSectionData: Identifiable {
+    let id: String
     let title: String
     let rows: [ProcessRowData]
-    let id = UUID()
+
+    init(id: String, title: String, rows: [ProcessRowData]) {
+        self.id = id
+        self.title = title
+        self.rows = rows
+    }
 }
 
 struct UserPageSectionData: Identifiable {

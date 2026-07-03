@@ -668,6 +668,16 @@ final class SystemMonitor: ObservableObject {
     private var lastGPUProbeDate: Date = .distantPast
     private var lastNPUUsageProbeDate: Date = .distantPast
     private var lastStartupRefreshDate: Date = .distantPast
+    private var activeTab: TaskTab = .processes
+    private var processIconCache: [String: NSImage] = [:]
+
+    private struct ProcessRefreshResult {
+        let rowsByPID: [Int32: ProcessRowData]
+        let snapshotsByPID: [Int32: ProcessSnapshot]
+        let processCount: Int
+        let threadCount: Int
+        let openFilesCount: Int
+    }
 
     init() {
         var pageSizeValue: vm_size_t = 0
@@ -683,6 +693,13 @@ final class SystemMonitor: ObservableObject {
         hasStarted = true
         refresh()
         configureTimer()
+    }
+
+    func setActiveTab(_ tab: TaskTab) {
+        guard activeTab != tab else { return }
+        activeTab = tab
+        guard hasStarted, !isTemporarilyPaused else { return }
+        refresh()
     }
 
     private func configureANEIOReportIfNeeded() {
@@ -833,15 +850,21 @@ final class SystemMonitor: ObservableObject {
         refreshNPUs()
         refreshGPUs()
         refreshThermal(interval: interval)
-        refreshProcesses(interval: interval)
-        refreshAppHistory()
+        let processRefresh = refreshProcesses(interval: interval)
+        if activeTab == .history || appHistoryRows.isEmpty {
+            refreshAppHistory()
+        }
         refreshStartupItems()
-        refreshCurrentUserApps()
-        refreshDetailProcessRows()
+        if activeTab == .users || currentUserAppRows.isEmpty {
+            refreshCurrentUserApps(processRowsByPID: processRefresh.rowsByPID)
+        }
+        if activeTab == .details || detailProcessRows.isEmpty {
+            refreshDetailProcessRows(rowsByPID: processRefresh.rowsByPID, snapshotsByPID: processRefresh.snapshotsByPID)
+        }
 
-        cpu.processCount = processSections.reduce(0) { $0 + $1.rows.count }
-        cpu.threadCount = processSections.flatMap(\.rows).reduce(0) { $0 + $1.threadCount }
-        cpu.openFilesCount = processSections.flatMap(\.rows).reduce(0) { $0 + $1.openFiles }
+        cpu.processCount = processRefresh.processCount
+        cpu.threadCount = processRefresh.threadCount
+        cpu.openFilesCount = processRefresh.openFilesCount
         cpu.uptimeText = DisplayFormat.uptime(ProcessInfo.processInfo.systemUptime)
         requestSupplementalRefreshes(ifNeededAt: now)
     }
@@ -1169,11 +1192,13 @@ final class SystemMonitor: ObservableObject {
         )
     }
 
-    private func refreshProcesses(interval: TimeInterval) {
+    private func refreshProcesses(interval: TimeInterval) -> ProcessRefreshResult {
         let pids = listPIDs()
         let logicalCores = max(cpu.logicalCores, 1)
         var rowsByPID: [Int32: ProcessRowData] = [:]
         rowsByPID.reserveCapacity(pids.count)
+        var snapshotsByPID: [Int32: ProcessSnapshot] = [:]
+        snapshotsByPID.reserveCapacity(pids.count)
 
         var newCPUCache: [Int32: UInt64] = [:]
         var newRUsageCache: [Int32: (UInt64, UInt64)] = [:]
@@ -1183,9 +1208,14 @@ final class SystemMonitor: ObservableObject {
         var nextPowerTrendWatts: [Int32: Double] = [:]
         let processNetworkTotals = self.processNetworkTotals
         var newNetworkCache: [Int32: UInt64] = [:]
+        var totalThreadCount = 0
+        var totalOpenFiles = 0
 
         for pid in pids where pid > 0 {
             guard let info = processInfo(pid: pid) else { continue }
+            snapshotsByPID[pid] = info
+            totalThreadCount += info.threadCount
+            totalOpenFiles += info.openFiles
 
             let totalCPU = info.totalCPUTime
             let previousCPU = previousProcessCPUTime[pid] ?? totalCPU
@@ -1317,70 +1347,16 @@ final class SystemMonitor: ObservableObject {
             .sorted(by: processRowSort)
 
         processSections = [
-            ProcessSectionData(title: language.text("应用", "Apps") + " (\(appRows.count))", rows: appRows),
-            ProcessSectionData(title: language.text("后台进程", "Background") + " (\(background.count))", rows: Array(background.prefix(160)))
+            ProcessSectionData(id: "apps", title: language.text("应用", "Apps") + " (\(appRows.count))", rows: appRows),
+            ProcessSectionData(id: "background", title: language.text("后台进程", "Background") + " (\(background.count))", rows: Array(background.prefix(160)))
         ]
-    }
 
-    private func processRowData(pid: Int32) -> ProcessRowData? {
-        guard let info = processInfo(pid: pid) else { return nil }
-        let totalCPU = info.totalCPUTime
-        let previousCPU = previousProcessCPUTime[pid] ?? totalCPU
-        let cpuDelta = totalCPU >= previousCPU ? totalCPU - previousCPU : 0
-        let logicalCores = max(cpu.logicalCores, 1)
-        var cpuPercent = min(max((Double(cpuDelta) / max(refreshSpeed.interval ?? 1.0, 0.5) / 1_000_000_000.0) / Double(logicalCores) * 100, 0), 999)
-        if cpuPercent > 0 && cpuPercent < 0.1 {
-            cpuPercent = 0.1
-        }
-
-        let sampleInterval = max(refreshSpeed.interval ?? 1.0, 0.5)
-
-        let currentDisk: (read: UInt64, write: UInt64) = (info.diskReadBytes, info.diskWriteBytes)
-        let previousDisk = previousProcessRUsage[pid] ?? currentDisk
-        let diskDelta = (currentDisk.read >= previousDisk.read ? currentDisk.read - previousDisk.read : 0) + (currentDisk.write >= previousDisk.write ? currentDisk.write - previousDisk.write : 0)
-        let diskPerSecond = UInt64(Double(diskDelta) / sampleInterval)
-
-        let energyNanojoules = info.energyNanojoules
-        let previousEnergy = previousProcessEnergyNanojoules[pid] ?? energyNanojoules
-        let energyDelta = energyNanojoules >= previousEnergy ? energyNanojoules - previousEnergy : 0
-        let powerUsageWatts = Double(energyDelta) / 1_000_000_000.0 / sampleInterval
-
-        let packageWakeups = info.packageIdleWakeups
-        let previousPackageWakeups = previousProcessPackageIdleWakeups[pid] ?? packageWakeups
-        let packageWakeupDelta = packageWakeups >= previousPackageWakeups ? packageWakeups - previousPackageWakeups : 0
-
-        let interruptWakeups = info.interruptWakeups
-        let previousInterruptWakeups = previousProcessInterruptWakeups[pid] ?? interruptWakeups
-        let interruptWakeupDelta = interruptWakeups >= previousInterruptWakeups ? interruptWakeups - previousInterruptWakeups : 0
-        let totalWakeupsPerSecond = Double(packageWakeupDelta + interruptWakeupDelta) / sampleInterval
-        let powerTrendWatts = processPowerTrendWatts[pid] ?? powerUsageWatts
-
-        let networkTotals = processNetworkTotals
-        let totalNetworkBytes = networkTotals[pid] ?? 0
-        let previousNetworkBytes = previousProcessNetworkTotals[pid] ?? totalNetworkBytes
-        let networkDelta = totalNetworkBytes >= previousNetworkBytes ? (totalNetworkBytes - previousNetworkBytes) : UInt64(0)
-        let networkPerSecond = UInt64(Double(networkDelta) / sampleInterval)
-
-        return ProcessRowData(
-            pid: pid,
-            name: info.displayName,
-            icon: info.icon,
-            path: info.path,
-            isApp: info.isApplication,
-            isParent: false,
-            parentPID: nil,
-            childCount: 0,
-            cpuPercent: cpuPercent,
-            memoryBytes: info.residentSize,
-            diskBytesPerSecond: diskPerSecond,
-            networkBytesPerSecond: networkPerSecond,
-            networkText: networkPerSecond == 0 ? "0 Mbps" : DisplayFormat.networkRate(networkPerSecond),
-            powerUsageWatts: powerUsageWatts,
-            powerTrendWatts: powerTrendWatts,
-            powerImpact: DisplayFormat.impactLabel(powerUsageWatts: powerUsageWatts, wakeupsPerSecond: totalWakeupsPerSecond, language: language),
-            trend: DisplayFormat.impactLabel(powerUsageWatts: powerTrendWatts, wakeupsPerSecond: totalWakeupsPerSecond * 0.7, language: language),
-            threadCount: info.threadCount,
-            openFiles: info.openFiles
+        return ProcessRefreshResult(
+            rowsByPID: rowsByPID,
+            snapshotsByPID: snapshotsByPID,
+            processCount: snapshotsByPID.count,
+            threadCount: totalThreadCount,
+            openFilesCount: totalOpenFiles
         )
     }
 
@@ -1415,10 +1391,10 @@ final class SystemMonitor: ObservableObject {
         appHistoryRows = historyRows
     }
 
-    private func refreshCurrentUserApps() {
+    private func refreshCurrentUserApps(processRowsByPID rowsByPID: [Int32: ProcessRowData]) {
         let rows: [ProcessRowData] = currentUserRunningApplications().compactMap { app -> ProcessRowData? in
             let pid = app.processIdentifier
-            guard let row = processRowData(pid: pid) else { return nil }
+            guard let row = rowsByPID[pid] else { return nil }
             return ProcessRowData(
                 pid: row.pid,
                 name: app.localizedName ?? row.name,
@@ -1445,16 +1421,14 @@ final class SystemMonitor: ObservableObject {
         currentUserSection = UserPageSectionData(userName: NSFullUserName(), rows: rows)
     }
 
-    private func refreshDetailProcessRows() {
-        let pids = listPIDs()
-        detailProcessRows = pids.compactMap { pid in
-            guard let info = processInfo(pid: pid) else { return nil }
-            let cpu = processCPUDisplayPercent(pid: pid, totalCPUTime: info.totalCPUTime)
+    private func refreshDetailProcessRows(rowsByPID: [Int32: ProcessRowData], snapshotsByPID: [Int32: ProcessSnapshot]) {
+        detailProcessRows = snapshotsByPID.values.map { info in
+            let cpu = rowsByPID[info.pid]?.cpuPercent ?? processCPUDisplayPercent(pid: info.pid, totalCPUTime: info.totalCPUTime)
             return DetailProcessRowData(
-                id: pid,
+                id: info.pid,
                 name: info.displayName,
                 icon: info.icon,
-                pid: pid,
+                pid: info.pid,
                 status: processStatusText(info.bsdStatus),
                 userName: userName(for: info.uid),
                 cpuPercent: cpu,
@@ -2915,17 +2889,30 @@ extension SystemMonitor {
     }
 
     func iconForProcess(path: String) -> NSImage? {
+        guard let iconPath = iconPathForProcess(path: path) else { return nil }
+        if let cached = processIconCache[iconPath] {
+            return cached
+        }
+        let icon = NSWorkspace.shared.icon(forFile: iconPath)
+        processIconCache[iconPath] = icon
+        if processIconCache.count > 512, let oldestKey = processIconCache.keys.first {
+            processIconCache.removeValue(forKey: oldestKey)
+        }
+        return icon
+    }
+
+    func iconPathForProcess(path: String) -> String? {
         guard !path.isEmpty else { return nil }
         if path.hasSuffix(".app") {
-            return NSWorkspace.shared.icon(forFile: path)
+            return path
         }
         let nsPath = path as NSString
         let range = nsPath.range(of: ".app/")
         if range.location != NSNotFound, let swiftRange = Range(range, in: path) {
             let appPath = String(path[..<swiftRange.upperBound]).dropLast()
-            return NSWorkspace.shared.icon(forFile: String(appPath))
+            return String(appPath)
         }
-        return NSWorkspace.shared.icon(forFile: path)
+        return path
     }
 
     func networkInterfaces() -> [InterfaceSnapshot] {

@@ -69,7 +69,7 @@ struct UsersPageView: View {
                 }
 
                 ScrollView {
-                    VStack(alignment: .leading, spacing: 0) {
+                    LazyVStack(alignment: .leading, spacing: 0) {
                         Button {
                             expanded.toggle()
                         } label: {

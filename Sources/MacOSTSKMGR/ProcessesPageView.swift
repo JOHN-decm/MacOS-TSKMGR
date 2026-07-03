@@ -57,11 +57,11 @@ struct ProcessesPageView: View {
                     .frame(width: widths.total, alignment: .leading)
 
                 ScrollView {
-                    VStack(alignment: .leading, spacing: 0) {
+                    LazyVStack(alignment: .leading, spacing: 0) {
                         ForEach(sortedSections) { section in
-                            sectionHeader(section.title, width: widths.total)
+                            sectionHeader(section, width: widths.total)
 
-                            if !collapsedSections.contains(section.title) {
+                            if !collapsedSections.contains(section.id) {
                                 ForEach(Array(section.rows.enumerated()), id: \.element.id) { index, row in
                                     processDataRow(row, rowIndex: index, widths: widths)
                                 }
@@ -80,7 +80,7 @@ struct ProcessesPageView: View {
 
     private var sortedSections: [ProcessSectionData] {
         monitor.processSections.map { section in
-            ProcessSectionData(title: section.title, rows: section.rows.sorted(by: compareRows))
+            ProcessSectionData(id: section.id, title: section.title, rows: section.rows.sorted(by: compareRows))
         }
     }
 
@@ -116,14 +116,14 @@ struct ProcessesPageView: View {
         return total == 0 ? "0%" : "1%"
     }
 
-    private func sectionHeader(_ title: String, width: CGFloat) -> some View {
+    private func sectionHeader(_ section: ProcessSectionData, width: CGFloat) -> some View {
         Button {
-            toggleSection(title)
+            toggleSection(section.id)
         } label: {
             HStack(spacing: 6) {
-                Image(systemName: collapsedSections.contains(title) ? "chevron.right" : "chevron.down")
+                Image(systemName: collapsedSections.contains(section.id) ? "chevron.right" : "chevron.down")
                     .font(.system(size: 10, weight: .semibold))
-                Text(language.translateProcessSectionTitle(title))
+                Text(language.translateProcessSectionTitle(section.title))
                     .font(.system(size: 15))
             }
             .foregroundStyle(Color(red: 0.16, green: 0.34, blue: 0.77))
@@ -296,11 +296,11 @@ struct ProcessesPageView: View {
         }
     }
 
-    private func toggleSection(_ title: String) {
-        if collapsedSections.contains(title) {
-            collapsedSections.remove(title)
+    private func toggleSection(_ sectionID: String) {
+        if collapsedSections.contains(sectionID) {
+            collapsedSections.remove(sectionID)
         } else {
-            collapsedSections.insert(title)
+            collapsedSections.insert(sectionID)
         }
     }
 

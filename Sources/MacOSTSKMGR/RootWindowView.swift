@@ -250,6 +250,7 @@ struct RootWindowView: View {
             resizeWindowForCurrentMode(animated: false)
         }
         .onChange(of: compactMode) { _, _ in
+            syncMonitorActiveTab()
             exitPerformanceSummaryIfNeeded()
             DispatchQueue.main.async {
                 resizeWindowIfNeeded(animated: true)
@@ -260,6 +261,7 @@ struct RootWindowView: View {
             updateWindowTrafficLights()
         }
         .onChange(of: selectedTab) { _, _ in
+            syncMonitorActiveTab()
             exitPerformanceSummaryIfNeeded()
             reconcileSelectionForCurrentTab()
             updateWindowTrafficLights()
@@ -277,6 +279,7 @@ struct RootWindowView: View {
         .onAppear {
             monitor.language = language
             monitor.temperatureUnit = temperatureUnit
+            syncMonitorActiveTab()
             monitor.start()
             updateWindowTrafficLights()
         }
@@ -301,6 +304,10 @@ struct RootWindowView: View {
 
     private var compactApplicationRows: [ProcessRowData] {
         monitor.processSections.first(where: { $0.title.hasPrefix("应用") || $0.title.hasPrefix("Apps") })?.rows ?? []
+    }
+
+    private var monitorActiveTab: TaskTab {
+        compactMode ? .processes : selectedTab
     }
 
     private var canEndSelectedTask: Bool {
@@ -433,7 +440,7 @@ struct RootWindowView: View {
                     activeMenu = nil
                 }
                 menuItem(language.text("全部折叠(C)", "Collapse all(C)"), altHint: nil) {
-                    collapsedSections = Set(monitor.processSections.map(\.title))
+                    collapsedSections = Set(monitor.processSections.map(\.id))
                     activeMenu = nil
                 }
             }
@@ -966,6 +973,10 @@ struct RootWindowView: View {
         default:
             selectedProcessPID = nil
         }
+    }
+
+    private func syncMonitorActiveTab() {
+        monitor.setActiveTab(monitorActiveTab)
     }
 
     private func exitPerformanceSummaryIfNeeded() {
