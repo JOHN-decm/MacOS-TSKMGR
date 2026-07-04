@@ -63,6 +63,7 @@ struct AppHistoryPageView: View {
                     .buttonStyle(.plain)
                     .font(.system(size: 14))
                     .foregroundStyle(Color(red: 0.13, green: 0.36, blue: 0.82))
+                    .interactiveHitTarget()
                 }
                 .frame(width: widths.total, alignment: .leading)
                 .padding(.bottom, 10)
@@ -159,6 +160,7 @@ struct AppHistoryPageView: View {
             .frame(width: width, height: AppHistoryColumnLayout.headerHeight, alignment: alignLeading ? .leading : .center)
         }
         .buttonStyle(.plain)
+        .pointingHandCursor()
         .overlay(alignment: .trailing) {
             Rectangle().fill(AppTheme.separator(colorScheme)).frame(width: 1)
         }

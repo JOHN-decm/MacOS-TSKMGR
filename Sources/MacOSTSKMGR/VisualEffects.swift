@@ -60,6 +60,27 @@ struct LiquidGlassCardModifier: ViewModifier {
     }
 }
 
+private struct PointingHandCursorModifier: ViewModifier {
+    let active: Bool
+    @State private var isHovering = false
+
+    func body(content: Content) -> some View {
+        content
+            .onHover { hovering in
+                isHovering = hovering
+                if hovering {
+                    (active ? NSCursor.pointingHand : NSCursor.arrow).set()
+                } else {
+                    NSCursor.arrow.set()
+                }
+            }
+            .onChange(of: active) { _, newValue in
+                guard isHovering else { return }
+                (newValue ? NSCursor.pointingHand : NSCursor.arrow).set()
+            }
+    }
+}
+
 extension View {
     func liquidGlassCard(
         cornerRadius: CGFloat = 18,
@@ -72,6 +93,15 @@ extension View {
 
     func winMenuPanel() -> some View {
         modifier(ThemeMenuPanelModifier())
+    }
+
+    func pointingHandCursor(_ active: Bool = true) -> some View {
+        modifier(PointingHandCursorModifier(active: active))
+    }
+
+    func interactiveHitTarget(_ active: Bool = true) -> some View {
+        contentShape(Rectangle())
+            .pointingHandCursor(active)
     }
 }
 

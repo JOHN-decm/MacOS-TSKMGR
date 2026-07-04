@@ -69,7 +69,7 @@ struct UsersPageView: View {
                 }
 
                 ScrollView {
-                    VStack(alignment: .leading, spacing: 0) {
+                    LazyVStack(alignment: .leading, spacing: 0) {
                         Button {
                             expanded.toggle()
                         } label: {
@@ -95,6 +95,7 @@ struct UsersPageView: View {
                             }
                         }
                         .buttonStyle(.plain)
+                        .pointingHandCursor()
                         .background(AppTheme.rowEven(colorScheme))
 
                         if expanded {
@@ -182,6 +183,7 @@ struct UsersPageView: View {
             .frame(width: width, height: UsersColumnLayout.headerHeight, alignment: .leading)
         }
         .buttonStyle(.plain)
+        .pointingHandCursor()
         .overlay(alignment: .trailing) {
             Rectangle().fill(AppTheme.separator(colorScheme)).frame(width: 1)
         }
@@ -208,6 +210,7 @@ struct UsersPageView: View {
             .frame(width: width, height: UsersColumnLayout.headerHeight)
         }
         .buttonStyle(.plain)
+        .pointingHandCursor()
         .overlay(alignment: .trailing) {
             Rectangle().fill(AppTheme.separator(colorScheme)).frame(width: 1)
         }

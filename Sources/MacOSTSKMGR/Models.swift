@@ -522,9 +522,15 @@ struct ProcessRowData: Identifiable {
 }
 
 struct ProcessSectionData: Identifiable {
+    let id: String
     let title: String
     let rows: [ProcessRowData]
-    let id = UUID()
+
+    init(id: String, title: String, rows: [ProcessRowData]) {
+        self.id = id
+        self.title = title
+        self.rows = rows
+    }
 }
 
 struct UserPageSectionData: Identifiable {
@@ -715,6 +721,9 @@ struct GPUState: Identifiable {
     var tilerUtilizationPercent: Double
     var sharedMemoryUsedBytes: UInt64
     var sharedMemoryAllocatedBytes: UInt64
+    var dedicatedMemoryUsedBytes: UInt64
+    var dedicatedMemoryTotalBytes: UInt64
+    var supportsEngineBreakdown: Bool
     var metalVersion: String
     var openGLVersion: String?
     var historyOverall: [Double]

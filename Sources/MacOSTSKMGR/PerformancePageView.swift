@@ -202,6 +202,7 @@ struct PerformancePageView: View {
         .onTapGesture {
             selectedPerf = item.id
         }
+        .pointingHandCursor()
     }
 
     private func detailPanel(chartHeights: PerformanceChartHeights, availableHeight: CGFloat) -> some View {
@@ -469,6 +470,15 @@ struct PerformancePageView: View {
     private var isGPU: Bool {
         if case .gpu = selectedPerf { return true }
         return false
+    }
+
+    private var selectedGPUSupportsEngineBreakdown: Bool {
+        guard case .gpu(let id) = selectedPerf,
+              let gpu = monitor.gpus.first(where: { $0.id == id })
+        else {
+            return true
+        }
+        return gpu.supportsEngineBreakdown
     }
 
     private var isNPU: Bool {
@@ -748,6 +758,7 @@ struct PerformancePageView: View {
             }
         }
         .buttonStyle(.plain)
+        .pointingHandCursor()
     }
 
     private func gpuMenu(target: GPUGraphMenuTarget) -> some View {
@@ -803,7 +814,22 @@ struct PerformancePageView: View {
 
     private func gpuGraphContainer(_ detail: PerformanceDetailViewData, chartHeights: PerformanceChartHeights) -> some View {
         Group {
-            if gpuGraphLayoutMode == .singleEngine {
+            if !detail.supportsGPUEngineBreakdown {
+                VStack(alignment: .leading, spacing: 4) {
+                    HStack(spacing: 4) {
+                        Text(GPUGraphKind.overall.title(in: language))
+                            .font(.system(size: 13))
+                            .foregroundStyle(.secondary)
+                        Spacer(minLength: 0)
+                        Text(gpuValueText(for: .overall, detail: detail))
+                            .font(.system(size: 12))
+                            .foregroundStyle(.secondary)
+                    }
+                    GridChart(values: gpuValues(for: .overall, detail: detail), color: detail.accent, filled: true)
+                        .frame(height: chartHeights.gpuSingle)
+                        .overlay(Rectangle().stroke(detail.accent, lineWidth: 1))
+                }
+            } else if gpuGraphLayoutMode == .singleEngine {
                 VStack(alignment: .leading, spacing: 4) {
                     gpuHeader(title: leftGPUSelection.title(in: language), valueText: gpuValueText(for: leftGPUSelection, detail: detail), target: .left)
                     GridChart(values: gpuValues(for: leftGPUSelection, detail: detail), color: detail.accent, filled: true)
@@ -847,7 +873,7 @@ struct PerformancePageView: View {
             }
         }
         .contentShape(Rectangle())
-        .id("gpu-detail-\(selectedPerf.id)-\(gpuGraphLayoutMode == .singleEngine ? "single" : "multi")-\(leftGPUSelection.rawValue)-\(rightGPUSelection.rawValue)")
+        .id("gpu-detail-\(selectedPerf.id)-\(detail.supportsGPUEngineBreakdown)-\(gpuGraphLayoutMode == .singleEngine ? "single" : "multi")-\(leftGPUSelection.rawValue)-\(rightGPUSelection.rawValue)")
     }
 
     private func gpuValues(for kind: GPUGraphKind, detail: PerformanceDetailViewData) -> [Double] {
@@ -870,12 +896,14 @@ struct PerformancePageView: View {
 
     private func gpuContextMenu() -> some View {
         Group {
-            Menu(language.text("将图形更改为", "Change graph to")) {
-                Button(language.text("单个引擎", "Single engine")) {
-                    gpuGraphLayoutMode = .singleEngine
-                }
-                Button(language.text("多个引擎", "Multiple engines")) {
-                    gpuGraphLayoutMode = .multiEngine
+            if selectedGPUSupportsEngineBreakdown {
+                Menu(language.text("将图形更改为", "Change graph to")) {
+                    Button(language.text("单个引擎", "Single engine")) {
+                        gpuGraphLayoutMode = .singleEngine
+                    }
+                    Button(language.text("多个引擎", "Multiple engines")) {
+                        gpuGraphLayoutMode = .multiEngine
+                    }
                 }
             }
             Button(viewMode == .detailSummary ? language.text("图形完整视图", "Graph full view") : language.text("图形摘要视图", "Graph summary view")) {
@@ -1092,6 +1120,7 @@ struct PerformancePageView: View {
             }
         }
         .buttonStyle(.plain)
+        .pointingHandCursor()
     }
 
     private func npuMenu(target: NPUGraphMenuTarget) -> some View {
