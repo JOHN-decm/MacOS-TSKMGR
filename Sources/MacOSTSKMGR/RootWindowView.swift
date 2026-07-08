@@ -113,6 +113,7 @@ struct RootWindowView: View {
                 monitor.language = language
                 monitor.temperatureUnit = temperatureUnit
                 updateDiskRefreshPolicy()
+                updateMonitorPresentation()
                 monitor.start()
                 normalizeKeyboardFocusArea()
                 updateWindowTrafficLights()
@@ -179,6 +180,7 @@ struct RootWindowView: View {
             .onChange(of: compactMode) { _, _ in
                 exitPerformanceSummaryIfNeeded()
                 updateDiskRefreshPolicy()
+                updateMonitorPresentation()
                 normalizeKeyboardFocusArea()
                 syncFinderBarCommandState()
                 updateFinderBarForCompactMode()
@@ -194,6 +196,7 @@ struct RootWindowView: View {
             .onChange(of: selectedTab) { _, _ in
                 exitPerformanceSummaryIfNeeded()
                 updateDiskRefreshPolicy()
+                updateMonitorPresentation()
                 loadSelectedDiskDetailsIfNeeded()
                 normalizeKeyboardFocusArea()
                 reconcileSelectionForCurrentTab()
@@ -201,6 +204,7 @@ struct RootWindowView: View {
                 resizeWindowIfNeeded(animated: true)
             }
             .onChange(of: selectedPerf) { _, _ in
+                updateMonitorPresentation()
                 loadSelectedDiskDetailsIfNeeded()
             }
             .onChange(of: language) { _, newValue in
@@ -395,11 +399,26 @@ struct RootWindowView: View {
                 }
             }
 
-            if menuVisualStyle == .windowsNT, let activeMenu {
-                menuOverlay(for: activeMenu)
-                    .padding(.top, 56)
-                    .padding(.leading, menuXOffset(for: activeMenu))
-                    .zIndex(10)
+            if menuVisualStyle == .windowsNT, activeMenu != nil {
+                VStack(spacing: 0) {
+                    Color.clear
+                        .frame(height: 56)
+                        .allowsHitTesting(false)
+                    Color.clear
+                        .contentShape(Rectangle())
+                        .onTapGesture {
+                            activeMenu = nil
+                        }
+                    }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .zIndex(9)
+
+                if let activeMenu {
+                    menuOverlay(for: activeMenu)
+                        .padding(.top, 56)
+                        .padding(.leading, menuXOffset(for: activeMenu))
+                        .zIndex(10)
+                }
             }
         }
     }
@@ -1044,6 +1063,10 @@ struct RootWindowView: View {
 
     private func updateDiskRefreshPolicy() {
         monitor.setDiskRefreshEnabled(shouldRefreshDisksForCurrentPresentation)
+    }
+
+    private func updateMonitorPresentation() {
+        monitor.setPresentation(tab: selectedTab, compactMode: compactMode, performanceSelection: selectedPerf)
     }
 
     private func loadSelectedDiskDetailsIfNeeded() {
@@ -1905,7 +1928,7 @@ struct RootWindowView: View {
 
     private func isFinderProcess(pid: Int32) -> Bool {
         let name = selectedProcessName(pid: pid).lowercased()
-        let path = monitor.pidPath(pid: pid).lowercased()
+        let path = SystemMonitor.pidPath(pid: pid).lowercased()
         return name == "finder" || name == "访达" || path.contains("/system/library/coreservices/finder.app")
     }
 
@@ -1932,11 +1955,11 @@ struct RootWindowView: View {
         if let row = monitor.currentUserAppRows.first(where: { $0.pid == pid }) {
             return row
         }
-        if let info = monitor.processInfo(pid: pid) {
+        if let info = monitor.processInfo(pid: pid, includeResourceUsage: true) {
             return ProcessRowData(
                 pid: pid,
                 name: info.displayName,
-                icon: info.icon,
+                iconPath: info.path,
                 path: info.path,
                 isApp: info.isApplication,
                 isParent: false,
@@ -2254,6 +2277,15 @@ struct RootWindowView: View {
                 }
             }
         }
+        Menu(language.text("温度单位", "Temperature unit")) {
+            ForEach(TemperatureUnit.allCases) { unit in
+                Button {
+                    temperatureUnit = unit
+                } label: {
+                    nativeCheckmarkLabel(unit.title(in: language), checked: temperatureUnit == unit)
+                }
+            }
+        }
         Menu(language.text("菜单风格", "Menu style")) {
             ForEach(MenuVisualStyle.allCases) { style in
                 Button {
@@ -2261,18 +2293,6 @@ struct RootWindowView: View {
                 } label: {
                     nativeCheckmarkLabel(style.title(in: language), checked: menuVisualStyle == style)
                 }
-            }
-        }
-        Menu(language.text("温度单位", "Temperature unit")) {
-            Button {
-                temperatureUnit = .celsius
-            } label: {
-                nativeCheckmarkLabel(language.text("摄氏度 °C", "Celsius °C"), checked: temperatureUnit == .celsius)
-            }
-            Button {
-                temperatureUnit = .fahrenheit
-            } label: {
-                nativeCheckmarkLabel(language.text("华氏度 °F", "Fahrenheit °F"), checked: temperatureUnit == .fahrenheit)
             }
         }
     }
@@ -2561,7 +2581,7 @@ struct CompactApplicationsView: View {
                 LazyVStack(spacing: 0) {
                     ForEach(rows) { row in
                         HStack(spacing: 10) {
-                            ProcessIconView(icon: row.icon)
+                            ProcessIconView(iconPath: row.iconPath)
                             Text(row.name)
                                 .font(.system(size: 14))
                                 .lineLimit(1)
@@ -3067,7 +3087,8 @@ struct NetworkDetailsView: View {
 
             ScrollView {
                 VStack(alignment: .leading, spacing: 0) {
-                    ForEach(Array(detailRows.enumerated()), id: \.offset) { index, row in
+                    ForEach(detailRows.indices, id: \.self) { index in
+                        let row = detailRows[index]
                         HStack(spacing: 0) {
                             detailCell(row.0, width: 240)
                             detailCell(row.1, width: 280)

@@ -572,10 +572,10 @@ enum NPUGraphKind: String, CaseIterable, Identifiable {
     }
 }
 
-struct ProcessRowData: Identifiable {
+struct ProcessRowData: Identifiable, Equatable {
     let pid: Int32
     let name: String
-    let icon: NSImage?
+    let iconPath: String
     let path: String
     let isApp: Bool
     let isParent: Bool
@@ -594,6 +594,28 @@ struct ProcessRowData: Identifiable {
     let openFiles: Int
 
     var id: Int32 { pid }
+
+    static func == (lhs: ProcessRowData, rhs: ProcessRowData) -> Bool {
+        lhs.pid == rhs.pid
+            && lhs.name == rhs.name
+            && lhs.iconPath == rhs.iconPath
+            && lhs.path == rhs.path
+            && lhs.isApp == rhs.isApp
+            && lhs.isParent == rhs.isParent
+            && lhs.parentPID == rhs.parentPID
+            && lhs.childCount == rhs.childCount
+            && lhs.cpuPercent == rhs.cpuPercent
+            && lhs.memoryBytes == rhs.memoryBytes
+            && lhs.diskBytesPerSecond == rhs.diskBytesPerSecond
+            && lhs.networkBytesPerSecond == rhs.networkBytesPerSecond
+            && lhs.networkText == rhs.networkText
+            && lhs.powerUsageWatts == rhs.powerUsageWatts
+            && lhs.powerTrendWatts == rhs.powerTrendWatts
+            && lhs.powerImpact == rhs.powerImpact
+            && lhs.trend == rhs.trend
+            && lhs.threadCount == rhs.threadCount
+            && lhs.openFiles == rhs.openFiles
+    }
 }
 
 enum ProcessSectionKind: String, CaseIterable, Identifiable, Hashable {
@@ -612,7 +634,7 @@ enum ProcessSectionKind: String, CaseIterable, Identifiable, Hashable {
     }
 }
 
-struct ProcessSectionData: Identifiable {
+struct ProcessSectionData: Identifiable, Equatable {
     let kind: ProcessSectionKind
     let rows: [ProcessRowData]
 
@@ -623,16 +645,20 @@ struct ProcessSectionData: Identifiable {
     }
 }
 
-struct UserPageSectionData: Identifiable {
+struct UserPageSectionData: Identifiable, Equatable {
     let id = UUID()
     let userName: String
     let rows: [ProcessRowData]
+
+    static func == (lhs: UserPageSectionData, rhs: UserPageSectionData) -> Bool {
+        lhs.userName == rhs.userName && lhs.rows == rhs.rows
+    }
 }
 
-struct AppHistoryRowData: Identifiable {
+struct AppHistoryRowData: Identifiable, Equatable {
     let id: String
     let name: String
-    let icon: NSImage?
+    let iconPath: String
     let path: String
     let cpuTime: String
     let cpuSeconds: Double
@@ -640,38 +666,148 @@ struct AppHistoryRowData: Identifiable {
     let networkBytes: UInt64
     let meteredNetwork: String
     let meteredNetworkBytes: UInt64
+
+    static func == (lhs: AppHistoryRowData, rhs: AppHistoryRowData) -> Bool {
+        lhs.id == rhs.id
+            && lhs.name == rhs.name
+            && lhs.path == rhs.path
+            && lhs.cpuTime == rhs.cpuTime
+            && lhs.cpuSeconds == rhs.cpuSeconds
+            && lhs.network == rhs.network
+            && lhs.networkBytes == rhs.networkBytes
+            && lhs.meteredNetwork == rhs.meteredNetwork
+            && lhs.meteredNetworkBytes == rhs.meteredNetworkBytes
+    }
 }
 
-struct StartupItemRowData: Identifiable {
+struct StartupItemRowData: Identifiable, Equatable {
     let id: String
     let name: String
-    let icon: NSImage?
+    let iconPath: String
     let publisher: String
     let status: String
     let startupImpact: String
+
+    static func == (lhs: StartupItemRowData, rhs: StartupItemRowData) -> Bool {
+        lhs.id == rhs.id
+            && lhs.name == rhs.name
+            && lhs.publisher == rhs.publisher
+            && lhs.status == rhs.status
+            && lhs.startupImpact == rhs.startupImpact
+    }
 }
 
-struct ServiceRowData: Identifiable {
+struct ServiceRowData: Identifiable, Equatable {
     let id: String
     let name: String
-    let icon: NSImage?
+    let iconPath: String
     let pid: Int32?
     let serviceDescription: String
     let status: String
     let group: String
     let label: String
+
+    static func == (lhs: ServiceRowData, rhs: ServiceRowData) -> Bool {
+        lhs.id == rhs.id
+            && lhs.name == rhs.name
+            && lhs.pid == rhs.pid
+            && lhs.serviceDescription == rhs.serviceDescription
+            && lhs.status == rhs.status
+            && lhs.group == rhs.group
+            && lhs.label == rhs.label
+    }
 }
 
-struct DetailProcessRowData: Identifiable {
+struct DetailProcessRowData: Identifiable, Equatable {
     let id: Int32
     let name: String
-    let icon: NSImage?
+    let iconPath: String
     let pid: Int32
     let status: String
     let userName: String
     let cpuPercent: Double
     let memoryBytes: UInt64
     let platform: String
+
+    static func == (lhs: DetailProcessRowData, rhs: DetailProcessRowData) -> Bool {
+        lhs.id == rhs.id
+            && lhs.name == rhs.name
+            && lhs.pid == rhs.pid
+            && lhs.status == rhs.status
+            && lhs.userName == rhs.userName
+            && lhs.cpuPercent == rhs.cpuPercent
+            && lhs.memoryBytes == rhs.memoryBytes
+            && lhs.platform == rhs.platform
+    }
+}
+
+final class ProcessIconCache {
+    nonisolated(unsafe) static let shared = ProcessIconCache()
+
+    private let cache = NSCache<NSString, NSImage>()
+    private let lock = NSLock()
+
+    private init() {
+        cache.countLimit = 256
+        cache.totalCostLimit = 2 * 1024 * 1024
+    }
+
+    func removeAllObjects() {
+        cache.removeAllObjects()
+    }
+
+    func icon(forPath path: String) -> NSImage? {
+        guard let iconPath = resolvedIconPath(from: path) else { return nil }
+        let key = iconPath as NSString
+        if let cached = cache.object(forKey: key) {
+            return cached
+        }
+
+        lock.lock()
+        defer { lock.unlock() }
+        if let cached = cache.object(forKey: key) {
+            return cached
+        }
+
+        let icon = NSWorkspace.shared.icon(forFile: iconPath)
+        let thumbnail = resizedIcon(icon, sideLength: 16)
+        cache.setObject(thumbnail, forKey: key, cost: iconCacheCost(for: thumbnail))
+        return thumbnail
+    }
+
+    private func resolvedIconPath(from path: String) -> String? {
+        guard !path.isEmpty else { return nil }
+        if path.hasSuffix(".app") {
+            return path
+        }
+        let nsPath = path as NSString
+        let range = nsPath.range(of: ".app/")
+        if range.location != NSNotFound, let swiftRange = Range(range, in: path) {
+            let appPath = String(path[..<swiftRange.upperBound]).dropLast()
+            return String(appPath)
+        }
+        return path
+    }
+
+    private func resizedIcon(_ icon: NSImage, sideLength: CGFloat) -> NSImage {
+        let targetSize = NSSize(width: sideLength, height: sideLength)
+        let result = NSImage(size: targetSize)
+        result.lockFocus()
+        NSGraphicsContext.current?.imageInterpolation = .medium
+        icon.draw(in: NSRect(origin: .zero, size: targetSize),
+                  from: NSRect(origin: .zero, size: icon.size),
+                  operation: .copy,
+                  fraction: 1)
+        result.unlockFocus()
+        return result
+    }
+
+    private func iconCacheCost(for icon: NSImage) -> Int {
+        let scale = NSScreen.main?.backingScaleFactor ?? 2
+        let pixelsWide = max(1, Int(icon.size.width * scale))
+        let pixelsHigh = max(1, Int(icon.size.height * scale))
+        return pixelsWide * pixelsHigh * 4
+    }
 }
 
 enum AppleSiliconCoreTierMode {
@@ -914,21 +1050,11 @@ enum DisplayFormat {
     }
 
     static func bytes(_ bytes: UInt64) -> String {
-        let formatter = ByteCountFormatter()
-        formatter.allowedUnits = [.useKB, .useMB, .useGB, .useTB]
-        formatter.countStyle = .binary
-        formatter.includesUnit = true
-        formatter.isAdaptive = true
-        return formatter.string(fromByteCount: Int64(bytes))
+        scaledBytes(bytes, base: 1024, units: ["KB", "MB", "GB", "TB"])
     }
 
     static func decimalBytes(_ bytes: UInt64) -> String {
-        let formatter = ByteCountFormatter()
-        formatter.allowedUnits = [.useKB, .useMB, .useGB, .useTB]
-        formatter.countStyle = .decimal
-        formatter.includesUnit = true
-        formatter.isAdaptive = true
-        return formatter.string(fromByteCount: Int64(bytes))
+        scaledBytes(bytes, base: 1000, units: ["KB", "MB", "GB", "TB"])
     }
 
     static func memory(_ bytes: UInt64) -> String {
@@ -968,6 +1094,20 @@ enum DisplayFormat {
             return String(format: "%.1f Kbps", kilobits)
         }
         return String(format: "%.2f Mbps", kilobits / 1000)
+    }
+
+    private static func scaledBytes(_ bytes: UInt64, base: Double, units: [String]) -> String {
+        guard bytes > 0 else { return "0 KB" }
+        var value = Double(bytes) / base
+        var unitIndex = 0
+        while value >= base, unitIndex < units.count - 1 {
+            value /= base
+            unitIndex += 1
+        }
+        if value >= 100 {
+            return String(format: "%.0f %@", value, units[unitIndex])
+        }
+        return String(format: "%.1f %@", value, units[unitIndex])
     }
 
     static func linkSpeed(bitsPerSecond: UInt64) -> String {
