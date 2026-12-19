@@ -646,6 +646,8 @@ final class SystemMonitor: ObservableObject {
     private var rootWholeDiskID: String?
     private var hardwarePortMap: [String: String] = [:]
     private var thermalSMCReader: SMCReader?
+    private var thermalTemperatureHIDClient: UnsafeMutableRawPointer?
+    private var diskTemperatureHIDClient: UnsafeMutableRawPointer?
     private var thermalFanActualKeys: [String] = []
     private var thermalFanMaxKeys: [String] = []
     private var thermalCPUTempKeys: [String] = []
@@ -671,6 +673,8 @@ final class SystemMonitor: ObservableObject {
     private var lastNPUUsageProbeDate: Date = .distantPast
     private var lastStartupRefreshDate: Date = .distantPast
     private var isStopping = false
+    private var isRefreshing = false
+    private var isRefreshPending = false
     private var isDiskRefreshEnabled = false
 
     private struct ProcessRefreshResult {
@@ -702,9 +706,11 @@ final class SystemMonitor: ObservableObject {
     func stop() {
         isStopping = true
         hasStarted = false
+        isRefreshPending = false
         timer?.invalidate()
         timer = nil
         cancelSupplementalTasks()
+        releaseThermalHIDClients()
         iconCache.removeAllObjects()
     }
 
@@ -844,7 +850,9 @@ final class SystemMonitor: ObservableObject {
     }
 
     private func refresh() {
-        guard !isTemporarilyPaused else { return }
+        guard !isTemporarilyPaused, !isStopping, !isRefreshing else { return }
+        isRefreshing = true
+        defer { isRefreshing = false }
         let now = Date()
         let interval = max(now.timeIntervalSince(lastSampleDate), 0.4)
         lastSampleDate = now
@@ -975,9 +983,19 @@ final class SystemMonitor: ObservableObject {
             return
         }
         timer = Timer.scheduledTimer(withTimeInterval: interval, repeats: true) { [weak self] _ in
-            Task { @MainActor in
-                self?.refresh()
+            MainActor.assumeIsolated {
+                self?.enqueueScheduledRefresh()
             }
+        }
+    }
+
+    private func enqueueScheduledRefresh() {
+        guard !isStopping, !isRefreshPending else { return }
+        isRefreshPending = true
+        Task { @MainActor [weak self] in
+            guard let self else { return }
+            self.isRefreshPending = false
+            self.refresh()
         }
     }
 
@@ -2689,16 +2707,33 @@ extension SystemMonitor {
         return value
     }
 
-    func readIOHIDTemperatures() -> (cpu: [Double], gpu: [Double]) {
-        guard let system = IOHIDEventSystemClientCreate(kCFAllocatorDefault) else {
-            return ([], [])
+    private func releaseThermalHIDClients() {
+        if let client = thermalTemperatureHIDClient {
+            CFReleaseShim(unsafeBitCast(client, to: CFTypeRef.self))
+            thermalTemperatureHIDClient = nil
         }
+        if let client = diskTemperatureHIDClient {
+            CFReleaseShim(unsafeBitCast(client, to: CFTypeRef.self))
+            diskTemperatureHIDClient = nil
+        }
+    }
 
-        let matching = [
-            "PrimaryUsagePage": 0xff00,
-            "PrimaryUsage": 0x0005
-        ] as CFDictionary
-        _ = IOHIDEventSystemClientSetMatching(system, matching)
+    func readIOHIDTemperatures() -> (cpu: [Double], gpu: [Double]) {
+        let system: UnsafeMutableRawPointer
+        if let cached = thermalTemperatureHIDClient {
+            system = cached
+        } else {
+            guard let created = IOHIDEventSystemClientCreate(kCFAllocatorDefault) else {
+                return ([], [])
+            }
+            let matching = [
+                "PrimaryUsagePage": 0xff00,
+                "PrimaryUsage": 0x0005
+            ] as CFDictionary
+            _ = IOHIDEventSystemClientSetMatching(created, matching)
+            thermalTemperatureHIDClient = created
+            system = created
+        }
         guard let services = IOHIDEventSystemClientCopyServices(system)?.takeRetainedValue() else {
             return ([], [])
         }
@@ -2726,9 +2761,17 @@ extension SystemMonitor {
     }
 
     func readDiskTemperatureCelsius() -> Double? {
-        guard let system = IOHIDEventSystemClientCreate(kCFAllocatorDefault),
-              let services = IOHIDEventSystemClientCopyServices(system)?.takeRetainedValue()
-        else {
+        let system: UnsafeMutableRawPointer
+        if let cached = diskTemperatureHIDClient {
+            system = cached
+        } else {
+            guard let created = IOHIDEventSystemClientCreate(kCFAllocatorDefault) else {
+                return nil
+            }
+            diskTemperatureHIDClient = created
+            system = created
+        }
+        guard let services = IOHIDEventSystemClientCopyServices(system)?.takeRetainedValue() else {
             return nil
         }
 
@@ -4024,11 +4067,10 @@ extension Process {
     static func runAndCapture(_ launchPath: String, _ arguments: [String]) throws -> Data {
         let process = Process()
         let pipe = Pipe()
-        let errorPipe = Pipe()
         process.executableURL = URL(fileURLWithPath: launchPath)
         process.arguments = arguments
         process.standardOutput = pipe
-        process.standardError = errorPipe
+        process.standardError = FileHandle.nullDevice
         try process.run()
         let data = pipe.fileHandleForReading.readDataToEndOfFile()
         process.waitUntilExit()
